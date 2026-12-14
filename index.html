@@ -657,7 +657,8 @@ function saveEdit(type,idx,sub){
     const it=gm(cy,cmo).daily[idx][sub];
     const n=document.getElementById('ed-n').value.trim();
     const a=parseFloat(document.getElementById('ed-a').value);
-    if(n)it.name=n;if(!isNaN(a)&&a>0)it.amount=a;
+    const category=readCategory('ed');if(!category)return;
+    if(n)it.name=n.replace(/【.+?】/g,'').trim()+'【'+category+'】';if(!isNaN(a)&&a>0)it.amount=a;
   }else if(type==='bal'){
     const log=gm(cy,cmo).balanceLogs[idx];
     const d=document.getElementById('eb-d').value;
@@ -1076,8 +1077,9 @@ function renderDaily(){
     if(de.length){
       html2+='<div style="font-size:11px;font-weight:600;color:var(--red);margin-bottom:4px">📝 支出記録</div>';
       html2+='<ul class="ilist" style="margin-bottom:4px">'+de.map((it,i)=>{
-        if(isEditing('daily',selDay,i))return '<li><div class="editrow"><div class="row"><input id="ed-n" value="'+it.name+'" style="flex:1"><input id="ed-a" type="number" value="'+it.amount+'" style="width:90px"></div><div class="row" style="margin-top:4px"><button class="sm save" onclick="saveEdit(\'daily\','+selDay+','+i+')">保存</button><button class="sm" onclick="cancelEdit()">キャンセル</button></div></div></li>';
-        return '<li><div class="irow"><span class="iname">'+it.name+'</span><span class="iamt rd">'+fmt(it.amount)+'</span><button class="sm edit" onclick="startEdit(\'daily\','+selDay+','+i+')">修正</button><button class="sm del" onclick="delDaily('+selDay+','+i+')">削除</button></div></li>';
+        const tagM=it.name.match(/【(.+?)】/),plain=it.name.replace(/【.+?】/g,'').trim(),curCat=tagM?tagM[1]:autoCategory(it.name);
+        if(isEditing('daily',selDay,i))return '<li><div class="editrow"><div class="row"><input id="ed-n" value="'+catEscape(plain)+'" style="flex:1"><input id="ed-a" type="number" value="'+it.amount+'" style="width:90px"></div><div class="row" style="margin-top:4px;flex-wrap:wrap">'+categoryFields('ed',curCat)+'</div><div class="row" style="margin-top:4px"><button class="sm save" onclick="saveEdit(\'daily\','+selDay+','+i+')">保存</button><button class="sm" onclick="cancelEdit()">キャンセル</button></div></div></li>';
+        return '<li><div class="irow"><span class="iname">'+catEscape(plain)+' <span class="tag" style="background:var(--bg3);color:var(--text2)">'+catEscape(curCat)+'</span></span><span class="iamt rd">'+fmt(it.amount)+'</span><button class="sm edit" onclick="startEdit(\'daily\','+selDay+','+i+')">修正</button><button class="sm del" onclick="delDaily('+selDay+','+i+')">削除</button></div></li>';
       }).join('')+'</ul>';
       html2+='<div style="font-size:11px;color:var(--text2);text-align:right;margin-bottom:8px">小計 '+fmt(de.reduce((s,it)=>s+it.amount,0))+'</div>';
     }
