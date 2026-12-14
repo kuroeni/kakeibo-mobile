@@ -551,12 +551,15 @@ function addDaily(){
   const md=gm(cy,cmo);
   if(!md.daily[selDay])md.daily[selDay]=[];
   const sel=document.getElementById('daily-category');
-  let name=n;
+  let category;
   if(sel&&sel.value!=='auto'){
-    const category=readCategory('daily');if(!category)return;
-    name=n.replace(/【.+?】/g,'').trim()+'【'+category+'】';
+    category=readCategory('daily');if(!category)return;
     lastDailyCat=category;
+  }else{
+    const t=n.match(/【(.+?)】/);category=t?t[1]:autoCategory(n);
+    if(!expenseCategories().includes(category))category='その他';
   }
+  const name=n.replace(/【.+?】/g,'').trim()+'【'+category+'】';
   md.daily[selDay].push({name,amount:a});
   ['daily-name','daily-amt'].forEach(id=>document.getElementById(id).value='');
   save();render();
@@ -575,13 +578,18 @@ function addDailyBal(){
 function catEscape(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function catAction(code){return catEscape(code);}
 const EXCLUDED_CATS=new Set(['保険','固定費','家賃','奨学金','カード','サブスク']);
+function itemCat(it){const m=it.name.match(/【(.+?)】/);return m?m[1]:autoCategory(it.name);}
+function eachDaily(fn){Object.values(st.data).forEach(md=>Object.values(md.daily||{}).forEach(arr=>arr.forEach(fn)));}
 function expenseCategories(){
-  const cats=new Set(['食費','外食','カフェ','日用品','衣服','美容','交際費','エンタメ','交通費','コンビニ','ドラッグストア','ショッピング','送金','手数料','その他']);
-  (st.customCats||[]).forEach(c=>cats.add(c));
-  Object.values(st.data).forEach(md=>Object.values(md.daily||{}).forEach(arr=>arr.forEach(it=>{
-    const match=it.name.match(/【(.+?)】/);cats.add(match?match[1]:autoCategory(it.name));
-  })));
-  return [...cats].filter(c=>!EXCLUDED_CATS.has(c));
+  if(!Array.isArray(st.categories)){
+    const cats=new Set(['食費','外食','カフェ','日用品','衣服','美容','交際費','エンタメ','交通費','コンビニ','ドラッグストア','ショッピング','送金','手数料']);
+    (st.customCats||[]).forEach(c=>cats.add(c));
+    eachDaily(it=>cats.add(itemCat(it)));
+    cats.delete('その他');cats.add('その他');
+    st.categories=[...cats].filter(c=>!EXCLUDED_CATS.has(c));delete st.customCats;
+  }
+  if(!st.categories.includes('その他'))st.categories.push('その他');
+  return st.categories.slice();
 }
 let lastDailyCat='auto';
 function categoryFields(prefix,current,withAuto){
@@ -594,7 +602,7 @@ function readCategory(prefix){
   if(!category||/[【】\r\n]/.test(category)||EXCLUDED_CATS.has(category)){
     alert('支出のカテゴリ名を入力してください（【 】と固定費用のカテゴリ名は使えません）。');return null;
   }
-  if(!selected){st.customCats=st.customCats||[];if(!st.customCats.includes(category))st.customCats.push(category);}
+  if(!selected)addCategory(category,true);
   return category;
 }
 function addCatExpense(){
@@ -704,10 +712,73 @@ function renameCategory(oldCat){
     const m=it.name.match(/【(.+?)】/);const cat=m?m[1]:autoCategory(it.name);
     if(cat===oldCat){it.name=it.name.replace(/【.+?】/g,'').trim()+'【'+next+'】';count++;}
   })));
-  st.customCats=(st.customCats||[]).filter(c=>c!==oldCat);
-  if(!st.customCats.includes(next))st.customCats.push(next);
+  const list=expenseCategories(),oi=list.indexOf(oldCat);
+  if(list.includes(next)){if(oi>=0&&oldCat!=='その他')list.splice(oi,1);}
+  else if(oi>=0&&oldCat!=='その他')list[oi]=next;else list.splice(list.length-1,0,next);
+  st.categories=list;
   openCat=next;save();render();
   alert(count+'件を「'+next+'」に移動しました（全期間）。');
+}
+let catMgrOpen=false,catDelTarget=null;
+function addCategory(name,silent){
+  name=(name||'').trim();
+  if(!name||/[【】\r\n]/.test(name)||EXCLUDED_CATS.has(name)){if(!silent)alert('このカテゴリ名は使えません。');return false;}
+  const list=expenseCategories();
+  if(list.includes(name)){if(!silent)alert('「'+name+'」はもうあります。');return false;}
+  list.splice(list.length-1,0,name);st.categories=list;
+  if(!silent){save();render();}
+  return true;
+}
+function addCategoryFromMgr(){
+  const el=document.getElementById('catmgr-new');
+  if(addCategory(el.value))el.value='';
+}
+function countCat(cat){let c=0;eachDaily(it=>{if(itemCat(it)===cat)c++;});return c;}
+function moveCategory(cat,dir){
+  const list=expenseCategories(),i=list.indexOf(cat),j=i+dir;
+  if(i<0||j<0||j>=list.length)return;
+  [list[i],list[j]]=[list[j],list[i]];st.categories=list;save();render();
+}
+function startDeleteCategory(cat){
+  if(cat==='その他'){alert('「その他」は削除できません。');return;}
+  if(countCat(cat)===0){
+    if(!confirm('カテゴリ「'+cat+'」を削除しますか？'))return;
+    st.categories=expenseCategories().filter(c=>c!==cat);save();render();return;
+  }
+  catDelTarget=cat;render();
+}
+function confirmDeleteCategory(){
+  const cat=catDelTarget,to=document.getElementById('catmgr-moveto').value;
+  if(!cat||!to||to===cat)return;
+  let n=0;
+  eachDaily(it=>{if(itemCat(it)===cat){it.name=it.name.replace(/【.+?】/g,'').trim()+'【'+to+'】';n++;}});
+  st.categories=expenseCategories().filter(c=>c!==cat);
+  if(openCat===cat)openCat=to;
+  catDelTarget=null;save();render();
+  alert('「'+cat+'」を削除して、'+n+'件を「'+to+'」に移しました。');
+}
+function renderCatMgr(){
+  const list=expenseCategories();
+  let h='<li><div class="catrow"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="catMgrOpen=!catMgrOpen;catDelTarget=null;render()"><span style="font-size:13px;font-weight:600">⚙ カテゴリを管理 '+(catMgrOpen?'▲':'▼')+'</span><span style="font-size:11px;color:var(--text3)">'+list.length+'個</span></div>';
+  if(catMgrOpen){
+    h+='<div style="margin-top:8px;padding:8px;background:var(--bg);border-radius:var(--radius);border:0.5px solid var(--border)">';
+    h+='<div class="row" style="margin-bottom:8px"><input id="catmgr-new" placeholder="新しいカテゴリ名" style="flex:1;min-width:0;height:34px;font-size:12px" onkeydown="if(event.key===\'Enter\'){event.stopPropagation();addCategoryFromMgr()}"><button class="btn" style="height:34px;padding:0 12px;font-size:12px" onclick="addCategoryFromMgr()">追加</button></div>';
+    list.forEach((c,i)=>{
+      const n=countCat(c);
+      h+='<div style="display:flex;align-items:center;gap:4px;font-size:13px;padding:5px 0;border-bottom:0.5px solid var(--border)"><span style="flex:1">'+catEscape(c)+' <span style="font-size:10px;color:var(--text3)">'+n+'件</span></span>'
+        +'<button class="sm" style="height:26px" '+(i===0?'disabled':'')+' onclick="'+catAction('moveCategory('+JSON.stringify(c)+',-1)')+'">↑</button>'
+        +'<button class="sm" style="height:26px" '+(i===list.length-1?'disabled':'')+' onclick="'+catAction('moveCategory('+JSON.stringify(c)+',1)')+'">↓</button>'
+        +'<button class="sm edit" style="height:26px" onclick="'+catAction('renameCategory('+JSON.stringify(c)+')')+'">名前</button>'
+        +(c==='その他'?'':'<button class="sm del" style="height:26px" onclick="'+catAction('startDeleteCategory('+JSON.stringify(c)+')')+'">削除</button>')+'</div>';
+      if(catDelTarget===c){
+        h+='<div style="padding:8px;margin:4px 0;border:1px solid var(--red);border-radius:var(--radius);font-size:12px"><div style="margin-bottom:6px">「'+catEscape(c)+'」の明細 '+n+'件をどこに移しますか？</div><div class="row"><select id="catmgr-moveto" style="flex:1;min-width:0;height:34px;font-size:12px">'
+          +list.filter(x=>x!==c).map(x=>'<option value="'+catEscape(x)+'"'+(x==='その他'?' selected':'')+'>'+catEscape(x)+'</option>').join('')
+          +'</select><button class="sm del" style="height:34px" onclick="confirmDeleteCategory()">移して削除</button><button class="sm" style="height:34px" onclick="catDelTarget=null;render()">やめる</button></div></div>';
+      }
+    });
+    h+='</div>';
+  }
+  return h+'</div></li>';
 }
 function toggleCat(cat){openCat=(openCat===cat)?null:cat;render();}
 function autoCategory(name){
@@ -944,7 +1015,7 @@ function renderCats(){
   const catList=document.getElementById('cat-list');
   if(!catList)return;
   if(!Object.keys(catTotals).length){
-    catList.innerHTML='<li><div class="irow"><span class="empty">日別支出を記録するとカテゴリ別に表示されます</span></div></li>';
+    catList.innerHTML='<li><div class="irow"><span class="empty">日別支出を記録するとカテゴリ別に表示されます</span></div></li>'+renderCatMgr();
     return;
   }
   catList.innerHTML=Object.entries(catTotals).sort((a,b)=>b[1]-a[1]).map(([cat,amt])=>{
@@ -980,7 +1051,7 @@ function renderCats(){
       det+='</div>';
     }
     return '<li><div class="catrow"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="'+catAction('toggleCat('+JSON.stringify(cat)+')')+'"><span style="font-size:13px;font-weight:500">'+catEscape(cat)+' '+(isOpen?'▲':'▼')+'</span><span style="color:'+(amt<0?'var(--green)':'var(--red)')+';font-weight:600;font-size:14px">'+fmt(amt)+'</span></div><div style="height:4px;background:var(--bg3);border-radius:2px;overflow:hidden;margin-top:5px"><div style="height:100%;width:'+pct+'%;background:#D85A30;border-radius:2px"></div></div><div style="font-size:10px;color:var(--text3);text-align:right;margin-top:2px">'+pct+'%'+(memoTotal>0?' · メモ済 '+fmt(memoTotal):'')+'</div>'+det+'</div></li>';
-  }).join('')+'<li><div class="irow"><span class="iname" style="font-weight:700">変動支出合計</span><span class="iamt rd">'+fmt(tot)+'</span></div></li>';
+  }).join('')+'<li><div class="irow"><span class="iname" style="font-weight:700">変動支出合計</span><span class="iamt rd">'+fmt(tot)+'</span></div></li>'+renderCatMgr();
 }
 
 function renderMonthlyChart(){
